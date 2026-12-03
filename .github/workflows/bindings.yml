@@ -1,78 +1,115 @@
 name: OCP
 
+# Builds OCP for free-threaded CPython 3.14t only, on Windows, Linux and macOS.
+#
+# To publish a release: Actions -> OCP -> "Run workflow", pick the branch and
+# tick "release". The build runs as usual and, if all three platforms pass, a
+# GitHub release tagged <VERSION>t (VERSION comes from setup.py) is created
+# with the three wheels attached. Bump VERSION to release again.
+
 on:
   push:
-    branches: [ master ]
+    branches: [ master, python3.14t ]
     tags: [ '*' ]
   pull_request:
     branches: [ master ]
   workflow_dispatch:
     inputs:
-      with_vtk:
-        description: "Build with VTK (IVtkOCC/IVtkTools) support"
+      release:
+        description: "Create a GitHub release (<version>t) from this build"
         type: boolean
         default: false
 
 jobs:
+  # Runs first so that a release for an already-used tag fails in seconds
+  # instead of after hours of compiling.
+  version:
+    name: Check version
+    runs-on: ubuntu-22.04
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read version from setup.py
+        id: version
+        run: |
+          VERSION=$(sed -nE 's/^VERSION *= *"([^"]+)".*/\1/p' setup.py)
+          if [ -z "$VERSION" ]; then
+            echo "::error::could not read VERSION from setup.py"
+            exit 1
+          fi
+          echo "tag=${VERSION}t" >> "$GITHUB_OUTPUT"
+
+      - name: Make sure the release tag is unused
+        if: inputs.release
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          # ls-remote --exit-code: 0 = tag exists, 2 = no such tag,
+          # anything else = the lookup itself failed.
+          rc=0
+          git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null || rc=$?
+          if [ "$rc" -eq 0 ]; then
+            echo "::error::tag $TAG already exists - bump VERSION in setup.py, or delete the old release and its tag"
+            exit 1
+          fi
+          if [ "$rc" -ne 2 ]; then
+            exit "$rc"
+          fi
+
   generate_linux:
+    needs: version
     uses: ./.github/workflows/generate_linux.yml
-    with:
-      with_vtk: ${{ inputs.with_vtk == true }}
-    secrets:
-      ANACONDA_TOKEN: ${{ secrets.ANACONDA_TOKEN }}
 
   generate_macos:
+    needs: version
     uses: ./.github/workflows/generate_macos.yml
-    with:
-      with_vtk: ${{ inputs.with_vtk == true }}
-    secrets:
-      ANACONDA_TOKEN: ${{ secrets.ANACONDA_TOKEN }}
 
   generate_windows:
+    needs: version
     uses: ./.github/workflows/generate_windows.yml
-    with:
-      with_vtk: ${{ inputs.with_vtk == true }}
-    secrets:
-      ANACONDA_TOKEN: ${{ secrets.ANACONDA_TOKEN }}
-
-  Windows:
-    needs: generate_windows
-    uses: ./.github/workflows/build-windows.yml
-    with:
-      with_vtk: ${{ inputs.with_vtk == true }}
-    secrets:
-      ANACONDA_TOKEN: ${{ secrets.ANACONDA_TOKEN }}
-
-  Linux:
-    needs: generate_linux
-    uses: ./.github/workflows/build-linux.yml
-    with:
-      with_vtk: ${{ inputs.with_vtk == true }}
-    secrets:
-      ANACONDA_TOKEN: ${{ secrets.ANACONDA_TOKEN }}
-
-  OSX:
-    needs: generate_macos
-    uses: ./.github/workflows/build-macos.yml
-    with:
-      with_vtk: ${{ inputs.with_vtk == true }}
-    secrets:
-      ANACONDA_TOKEN: ${{ secrets.ANACONDA_TOKEN }}
 
   Windows-14t:
     needs: generate_windows
     uses: ./.github/workflows/build-windows-14t.yml
-    with:
-      with_vtk: ${{ inputs.with_vtk == true }}
 
   Linux-14t:
     needs: generate_linux
     uses: ./.github/workflows/build-linux-14t.yml
-    with:
-      with_vtk: ${{ inputs.with_vtk == true }}
 
   OSX-14t:
     needs: generate_macos
     uses: ./.github/workflows/build-macos-14t.yml
-    with:
-      with_vtk: ${{ inputs.with_vtk == true }}
+
+  release:
+    name: Release ${{ needs.version.outputs.tag }}
+    if: inputs.release
+    needs: [ version, Windows-14t, Linux-14t, OSX-14t ]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download wheels
+        uses: actions/download-artifact@v8
+        with:
+          pattern: OCP_wheel_*_py314t
+          path: wheels
+          merge-multiple: true
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          ls -l wheels
+          count=$(find wheels -name '*.whl' | wc -l)
+          if [ "$count" -ne 3 ]; then
+            echo "::error::expected 3 wheels, found $count"
+            exit 1
+          fi
+          gh release create "$TAG" wheels/*.whl \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "OCP $TAG" \
+            --notes "OCP for free-threaded CPython 3.14 (cp314t): Windows x64, Linux x86_64 and macOS arm64 wheels. Built from $GITHUB_SHA."

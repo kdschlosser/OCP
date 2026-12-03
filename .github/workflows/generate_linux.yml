@@ -1,21 +1,12 @@
 name: Generate Linux bindings
 
 # Runs pywrap/bindgen once per platform to produce the generated C++ source
-# (OCP_src_<platform> artifact). This is Python-version-agnostic, so every
-# compile workflow (regular matrix and 3.14t, for that platform) shares this
-# single output rather than each re-running codegen itself.
+# (OCP_src_<platform> artifact), which that platform's 3.14t compile workflow
+# consumes. Codegen is Python-version-agnostic: the interpreter used here only
+# runs pywrap, it is not the one OCP is compiled against.
 
 on:
   workflow_call:
-    inputs:
-      with_vtk:
-        description: "Build with VTK (IVtkOCC/IVtkTools) support"
-        type: boolean
-        required: false
-        default: false
-    secrets:
-      ANACONDA_TOKEN:
-        required: false
 
 defaults:
   run:
@@ -23,11 +14,9 @@ defaults:
 
 jobs:
   generate:
-    name: Generate ${{ matrix.name }}
+    name: Generate Linux
     runs-on: ubuntu-22.04
     timeout-minutes: 360
-    env:
-      WITH_VTK: ${{ inputs.with_vtk }}
 
     steps:
       - uses: actions/checkout@v7
@@ -47,7 +36,7 @@ jobs:
           path: |
             ${{ steps.conf.outputs.OUTPUT }}
             ${{ steps.conf.outputs.OUTPUT }}_pkl
-          key: ocp-src-linux-vtk${{ inputs.with_vtk }}-${{ hashFiles('opencascade/**', 'ocp.toml', 'ocp_novtk.toml', 'CMakeLists.txt', 'templates/**', 'OCP_specific.inc', 'pystreambuf.h', 'vtk_pybind.h', 'dump_symbols.py', 'environment.devenv.yml', 'pywrap/**') }}
+          key: ocp-src-linux-${{ hashFiles('opencascade/**', 'ocp.toml', 'CMakeLists.txt', 'templates/**', 'OCP_specific.inc', 'pystreambuf.h', 'dump_symbols.py', 'environment.devenv.yml', 'pywrap/**') }}
 
       - uses: ./.github/actions/micromamba
         if: steps.cache-src.outputs.cache-hit != 'true'
@@ -72,8 +61,7 @@ jobs:
             -DPython_ROOT_DIR=$CONDA_PREFIX \
             -DPython3_ROOT_DIR=$CONDA_PREFIX \
             -DPython_FIND_VIRTUALENV=ONLY \
-            -DPython3_FIND_VIRTUALENV=ONLY \
-            -DWITH_VTK=$WITH_VTK
+            -DPython3_FIND_VIRTUALENV=ONLY
           cmake --build .
           ls -lRht
 
