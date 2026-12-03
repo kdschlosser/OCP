@@ -79,6 +79,10 @@ jobs:
           micromamba create -n bindgen -y
           micromamba run mamba-devenv -f environment.devenv.yml
 
+          # Activating the env runs Visual Studio's cmd.exe setup scripts, which
+          # fail with "The input line is too long" if PATH has grown too big.
+          echo "PATH is ${#PATH} characters before activating bindgen"
+
           # Steps below invoke $PY314T directly (not wrapped in
           # 'micromamba run -n bindgen ...'), so they don't get the conda
           # env's own PATH additions - OCCT's TKxxx.dll, fmt.dll, tbb.dll

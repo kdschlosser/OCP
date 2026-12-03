@@ -14,7 +14,9 @@ runs:
         LOG_NAME: add-to-path-linux
       if: ${{ contains(runner.os,'Linux')}}
       shell: bash .github/ci/logged.sh bash -l {0}
-      run: echo "PATH=$PATH:$HOME/.local/bin" >> $GITHUB_PATH
+      # $GITHUB_PATH takes one directory per line. Writing the whole of $PATH
+      # there repeats every entry.
+      run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
     - name: install mambaforge (Windows)
       env:
@@ -23,18 +25,12 @@ runs:
       shell: bash .github/ci/logged.sh bash -l {0}
       run: choco install mambaforge -y --params="'/AddToPath:1'"
 
-    - name: add to path (Windows + Bash)
+    # Add just this one directory: a doubled PATH is too long for the cmd.exe
+    # scripts that activate the Visual Studio compiler ("The input line is too
+    # long").
+    - name: add to path (Windows)
       env:
-        LOG_NAME: add-to-path-windows-bash
-      if: ${{ contains(runner.os,'Windows')}}
-      shell: bash .github/ci/logged.sh bash -l {0}
-      run: |
-        echo "PATH=$PATH:/c/tools/mambaforge/Library/bin" >> $GITHUB_PATH
-        ls /c/tools/mambaforge/Library/bin
-
-    - name: add to path (Windows + Powershell)
-      env:
-        LOG_NAME: add-to-path-windows-powershell
+        LOG_NAME: add-to-path-windows
       if: ${{ contains(runner.os,'Windows')}}
       shell: powershell -NoProfile -ExecutionPolicy Bypass -File .github/ci/logged.ps1 {0}
       run: |
