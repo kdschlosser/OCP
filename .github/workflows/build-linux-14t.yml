@@ -5,7 +5,7 @@ on:
 
 defaults:
   run:
-    shell: bash -leo pipefail {0}
+    shell: bash .github/ci/logged.sh bash -leo pipefail {0}
 
 jobs:
   compile:
@@ -34,6 +34,8 @@ jobs:
           python-version: '3.14t'
 
       - name: Resolve free-threaded python executable path
+        env:
+          LOG_NAME: resolve-free-threaded-python-executable-path
         run: |
           PY="$pythonLocation/bin/python3"
           echo "Resolved free-threaded interpreter: $PY"
@@ -41,6 +43,8 @@ jobs:
           echo "PY314T=$PY" >> "$GITHUB_ENV"
 
       - name: Install pybind11 3.x and test/stub deps into 3.14t
+        env:
+          LOG_NAME: install-pybind11-3-x-and-test-stub-deps-into-3-14t
         run: |
           "$PY314T" -m pip install --upgrade pip
           "$PY314T" -m pip install "pybind11>=3.0.2" pytest git+https://github.com/CadQuery/pybind11-stubgen.git
@@ -48,9 +52,13 @@ jobs:
       - uses: ./.github/actions/micromamba
 
       - name: install conda-devenv
+        env:
+          LOG_NAME: install-conda-devenv
         run: micromamba install mamba conda-devenv
 
       - name: Prepare conda environment (mamba-devenv)
+        env:
+          LOG_NAME: prepare-conda-environment-mamba-devenv
         run: |
           export CONDA_DEVENV_ENV_MANAGER=mamba
           micromamba create -n bindgen -y
@@ -59,6 +67,8 @@ jobs:
           echo "CONDA_BINDGEN_PREFIX=$CONDA_BINDGEN_PREFIX" >> "$GITHUB_ENV"
 
       - name: Compile
+        env:
+          LOG_NAME: compile
         run: |
           PYBIND11_DIR=$("$PY314T" -c "import pybind11; print(pybind11.get_cmake_dir())")
           # Not required on Linux today (its ./configure-built pyconfig.h
@@ -85,6 +95,8 @@ jobs:
           path: build
 
       - name: Generate stubs
+        env:
+          LOG_NAME: generate-stubs
         run: |
           cd build
           "$PY314T" -m pybind11_stubgen -o . OCP
@@ -98,16 +110,22 @@ jobs:
           path: upload
 
       - name: Test Import
+        env:
+          LOG_NAME: test-import
         run: |
           cd build
           "$PY314T" -c "import OCP; import sys; print(f'Python: {sys.version}'); print(f'GIL enabled: {sys._is_gil_enabled()}')"
 
       - name: Run tests
+        env:
+          LOG_NAME: run-tests
         run: |
           cd build
           "$PY314T" -m pytest ../tests
 
       - name: Build Wheel
+        env:
+          LOG_NAME: build-wheel
         run: |
           "$PY314T" -m pip install --upgrade wheel setuptools auditwheel patchelf
           rm -rf wheel_staging dist wheelhouse
@@ -136,3 +154,11 @@ jobs:
         with:
           name: OCP_wheel_Linux_py314t
           path: wheelhouse/*.whl
+
+      - name: Upload Logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs-compile-linux-attempt${{ github.run_attempt }}
+          path: ${{ runner.temp }}/build-logs
+          if-no-files-found: warn

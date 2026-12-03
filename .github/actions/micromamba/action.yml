@@ -3,48 +3,70 @@ runs:
   using: 'composite'
   steps:
     - name: install micromamba (Linux)
+      env:
+        LOG_NAME: install-micromamba-linux
       if: ${{ contains(runner.os,'Linux')}}
-      shell: bash -l {0}
+      shell: bash .github/ci/logged.sh bash -l {0}
       run: "bash <(curl -L https://micro.mamba.pm/install.sh)"
 
     - name: add to path (Linux)
+      env:
+        LOG_NAME: add-to-path-linux
       if: ${{ contains(runner.os,'Linux')}}
-      shell: bash -l {0}
+      shell: bash .github/ci/logged.sh bash -l {0}
       run: echo "PATH=$PATH:$HOME/.local/bin" >> $GITHUB_PATH
 
     - name: install mambaforge (Windows)
+      env:
+        LOG_NAME: install-mambaforge-windows
       if: ${{ contains(runner.os,'Windows')}}
-      shell: bash -l {0}
+      shell: bash .github/ci/logged.sh bash -l {0}
       run: choco install mambaforge -y --params="'/AddToPath:1'"
 
     - name: add to path (Windows + Bash)
+      env:
+        LOG_NAME: add-to-path-windows-bash
       if: ${{ contains(runner.os,'Windows')}}
-      shell: bash -l {0}
+      shell: bash .github/ci/logged.sh bash -l {0}
       run: |
         echo "PATH=$PATH:/c/tools/mambaforge/Library/bin" >> $GITHUB_PATH
         ls /c/tools/mambaforge/Library/bin
 
     - name: add to path (Windows + Powershell)
+      env:
+        LOG_NAME: add-to-path-windows-powershell
       if: ${{ contains(runner.os,'Windows')}}
-      shell: powershell
+      shell: powershell -NoProfile -ExecutionPolicy Bypass -File .github/ci/logged.ps1 {0}
       run: |
         "c:/tools/mambaforge/Library/bin" | Out-File -FilePath "$env:GITHUB_PATH" -Append
 
     - name: install micromamba (Windows)
+      env:
+        LOG_NAME: install-micromamba-windows
       if: ${{ contains(runner.os,'Windows')}}
-      shell: cmd
-      run: c:/tools/mambaforge/condabin/mamba.bat install micromamba
+      shell: powershell -NoProfile -ExecutionPolicy Bypass -File .github/ci/logged.ps1 {0}
+      run: |
+        c:/tools/mambaforge/condabin/mamba.bat install micromamba
+        exit $LASTEXITCODE
 
     - name: 'Install (MacOS)'
+      env:
+        LOG_NAME: install-macos
       if: contains(runner.os,'mac')
-      shell: bash -l {0}
+      shell: bash .github/ci/logged.sh bash -l {0}
       run: brew install micromamba
 
     - name: 'Check installation'
-      shell: bash -l {0}
+      env:
+        LOG_NAME: check-installation
+      shell: bash .github/ci/logged.sh bash -l {0}
       run: which micromamba && micromamba info
 
     - name: 'Check installation on Powershell'
+      env:
+        LOG_NAME: check-installation-on-powershell
       if: ${{ contains(runner.os,'Windows')}}
-      shell: powershell
-      run: micromamba info
+      shell: powershell -NoProfile -ExecutionPolicy Bypass -File .github/ci/logged.ps1 {0}
+      run: |
+        micromamba info
+        exit $LASTEXITCODE

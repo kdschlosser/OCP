@@ -10,7 +10,7 @@ on:
 
 defaults:
   run:
-    shell: bash -leo pipefail {0}
+    shell: bash .github/ci/logged.sh bash -leo pipefail {0}
 
 jobs:
   generate:
@@ -24,6 +24,8 @@ jobs:
           submodules: true
 
       - name: Read output dir
+        env:
+          LOG_NAME: read-output-dir
         id: conf
         run: |
           OUTPUT=$(grep '^output_folder' ocp.toml | sed -E 's/output_folder *= *"(.*)"/\1/')
@@ -42,10 +44,14 @@ jobs:
         if: steps.cache-src.outputs.cache-hit != 'true'
 
       - name: install conda-devenv
+        env:
+          LOG_NAME: install-conda-devenv
         if: steps.cache-src.outputs.cache-hit != 'true'
         run: micromamba install mamba conda-devenv
 
       - name: Prepare conda environment (mamba-devenv)
+        env:
+          LOG_NAME: prepare-conda-environment-mamba-devenv
         if: steps.cache-src.outputs.cache-hit != 'true'
         run: |
           export CONDA_DEVENV_ENV_MANAGER=mamba
@@ -55,6 +61,8 @@ jobs:
           micromamba run mamba-devenv -f environment.devenv.yml
 
       - name: Generate
+        env:
+          LOG_NAME: generate
         if: steps.cache-src.outputs.cache-hit != 'true'
         run: |
           micromamba run -n bindgen cmake -S . -B . -G Ninja \
@@ -66,6 +74,8 @@ jobs:
           ls -lRht
 
       - name: Copy pkl output
+        env:
+          LOG_NAME: copy-pkl-output
         if: steps.cache-src.outputs.cache-hit != 'true'
         run: |
           mkdir -p ${{ steps.conf.outputs.OUTPUT }}_pkl
@@ -83,3 +93,11 @@ jobs:
         with:
           name: OCP_pkl_linux
           path: ${{ steps.conf.outputs.OUTPUT }}_pkl
+
+      - name: Upload Logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs-generate-linux-attempt${{ github.run_attempt }}
+          path: ${{ runner.temp }}/build-logs
+          if-no-files-found: warn

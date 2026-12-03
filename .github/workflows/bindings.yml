@@ -6,6 +6,13 @@ name: OCP
 # tick "release". The build runs as usual and, if all three platforms pass, a
 # GitHub release tagged <VERSION>t (VERSION comes from setup.py) is created
 # with the three wheels attached. Bump VERSION to release again.
+#
+# Logs (artifacts on the run's summary page):
+#   logs-<job>-attempt<N>  one file per script step, written by the wrappers
+#                          in .github/ci/ while the output also shows live.
+#   logs-full-attempt<N>   GitHub's complete log of every job, which also
+#                          covers the steps that run actions (checkout,
+#                          cache, setup-python, uploads).
 
 on:
   push:
@@ -26,6 +33,9 @@ jobs:
   version:
     name: Check version
     runs-on: ubuntu-22.04
+    defaults:
+      run:
+        shell: bash .github/ci/logged.sh bash -eo pipefail {0}
     outputs:
       tag: ${{ steps.version.outputs.tag }}
     steps:
@@ -33,6 +43,8 @@ jobs:
 
       - name: Read version from setup.py
         id: version
+        env:
+          LOG_NAME: read-version
         run: |
           VERSION=$(sed -nE 's/^VERSION *= *"([^"]+)".*/\1/p' setup.py)
           if [ -z "$VERSION" ]; then
@@ -44,6 +56,7 @@ jobs:
       - name: Make sure the release tag is unused
         if: inputs.release
         env:
+          LOG_NAME: check-release-tag
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           # ls-remote --exit-code: 0 = tag exists, 2 = no such tag,
@@ -57,6 +70,14 @@ jobs:
           if [ "$rc" -ne 2 ]; then
             exit "$rc"
           fi
+
+      - name: Upload Logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs-version-attempt${{ github.run_attempt }}
+          path: ${{ runner.temp }}/build-logs
+          if-no-files-found: warn
 
   generate_linux:
     needs: version
@@ -89,7 +110,12 @@ jobs:
     runs-on: ubuntu-22.04
     permissions:
       contents: write
+    defaults:
+      run:
+        shell: bash .github/ci/logged.sh bash -eo pipefail {0}
     steps:
+      - uses: actions/checkout@v7
+
       - name: Download wheels
         uses: actions/download-artifact@v8
         with:
@@ -99,6 +125,7 @@ jobs:
 
       - name: Create GitHub release
         env:
+          LOG_NAME: create-github-release
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
         run: |
@@ -113,3 +140,48 @@ jobs:
             --target "$GITHUB_SHA" \
             --title "OCP $TAG" \
             --notes "OCP for free-threaded CPython 3.14 (cp314t): Windows x64, Linux x86_64 and macOS arm64 wheels. Built from $GITHUB_SHA."
+
+      - name: Upload Logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs-release-attempt${{ github.run_attempt }}
+          path: ${{ runner.temp }}/build-logs
+          if-no-files-found: warn
+
+  # Runs even after a failure, cancellation or job timeout, which can stop a job
+  # before it uploads its own logs.
+  logs:
+    name: Collect logs
+    if: always()
+    needs: [ version, generate_linux, generate_macos, generate_windows, Windows-14t, Linux-14t, OSX-14t, release ]
+    runs-on: ubuntu-22.04
+    permissions:
+      actions: read
+    steps:
+      - name: Download the full log of every job
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p full-logs
+          jobs_url="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100"
+          # Skipped jobs have no log, and this job's own is still being written.
+          gh api --paginate "$jobs_url" \
+            --jq '.jobs[] | select(.status == "completed" and .conclusion != "skipped") | "\(.id)\t\(.name)"' > jobs.tsv
+
+          while IFS=$'\t' read -r id name; do
+            file="full-logs/$(printf '%s' "$name" | tr -c 'A-Za-z0-9._-' '_').log"
+            echo "$name -> $file"
+            if ! gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" > "$file"; then
+              echo "::warning::no log available for job '$name'"
+              rm -f "$file"
+            fi
+          done < jobs.tsv
+
+      - name: Upload Logs
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs-full-attempt${{ github.run_attempt }}
+          path: full-logs
+          if-no-files-found: warn

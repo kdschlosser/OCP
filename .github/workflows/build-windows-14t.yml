@@ -5,12 +5,14 @@ on:
 
 defaults:
   run:
-    shell: bash -leo pipefail {0}
+    shell: bash .github/ci/logged.sh bash -leo pipefail {0}
 
 jobs:
   compile:
     name: Compile Windows (3.14t)
-    runs-on: self-hosted
+    # Pinned to windows-2022 for its Visual Studio 2022: windows-latest ships
+    # only Visual Studio 2026.
+    runs-on: windows-2022
 
     env:
       OCP_src: OCP_src_windows
@@ -22,8 +24,10 @@ jobs:
         with:
           submodules: true
 
-      - name: Prefer Git Bash over WSL's bash.exe (self-hosted Windows runners)
-        shell: powershell
+      - name: Prefer Git Bash over WSL's bash.exe
+        env:
+          LOG_NAME: prefer-git-bash-over-wsl-s-bash-exe
+        shell: powershell -NoProfile -ExecutionPolicy Bypass -File .github/ci/logged.ps1 {0}
         run: |
           if (Test-Path "C:\Program Files\Git\bin\bash.exe") {
             "C:\Program Files\Git\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
@@ -41,6 +45,8 @@ jobs:
           python-version: '3.14t'
 
       - name: Resolve free-threaded python executable path
+        env:
+          LOG_NAME: resolve-free-threaded-python-executable-path
         run: |
           # Don't assume the exe is named python.exe vs python3.14t.exe -
           # find whatever the real free-threaded interpreter binary is
@@ -52,6 +58,8 @@ jobs:
           echo "PY314T=$PY" >> "$GITHUB_ENV"
 
       - name: Install pybind11 3.x and test/stub deps into 3.14t
+        env:
+          LOG_NAME: install-pybind11-3-x-and-test-stub-deps-into-3-14t
         run: |
           "$PY314T" -m pip install --upgrade pip
           "$PY314T" -m pip install "pybind11>=3.0.2" pytest git+https://github.com/CadQuery/pybind11-stubgen.git
@@ -59,9 +67,13 @@ jobs:
       - uses: ./.github/actions/micromamba
 
       - name: install conda-devenv
+        env:
+          LOG_NAME: install-conda-devenv
         run: micromamba install mamba conda-devenv
 
       - name: Prepare conda environment (mamba-devenv)
+        env:
+          LOG_NAME: prepare-conda-environment-mamba-devenv
         run: |
           export CONDA_DEVENV_ENV_MANAGER=mamba
           micromamba create -n bindgen -y
@@ -99,7 +111,7 @@ jobs:
           echo "$CONDA_BINDGEN_LIBDIR" >> "$GITHUB_PATH"
 
       - name: Compile (Windows)
-        shell: powershell
+        shell: powershell -NoProfile -ExecutionPolicy Bypass -File .github/ci/logged.ps1 {0}
         run: |
           # PowerShell 5.1 does NOT stop the script or fail the step when a
           # native command (cmake, ninja, etc.) exits non-zero - it just
@@ -146,7 +158,9 @@ jobs:
             -DCMAKE_LINKER=lld-link.exe
           if ($LASTEXITCODE -ne 0) { throw "cmake configure failed (exit $LASTEXITCODE)" }
 
-          micromamba run -n bindgen cmake --build build -j $env:NUMBER_OF_PROCESSORS -- -v -k 0
+          # n_cores rather than every logical core: the hosted runner has
+          # 16 GB of RAM, and these translation units are memory-hungry.
+          micromamba run -n bindgen cmake --build build -j $env:n_cores -- -v -k 0
           if ($LASTEXITCODE -ne 0) { throw "cmake --build failed (exit $LASTEXITCODE)" }
 
           $pyd = Get-ChildItem build -Filter "OCP.*.pyd" -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -163,6 +177,7 @@ jobs:
 
           micromamba run -n bindgen cmake -E rm -rf build\CMakeFiles
         env:
+          LOG_NAME: compile-windows
           CXX: "cl.exe"
 
       - name: Upload Compilation Artifacts
@@ -172,6 +187,8 @@ jobs:
           path: build
 
       - name: Copy dependency DLLs next to OCP.pyd
+        env:
+          LOG_NAME: copy-dependency-dlls-next-to-ocp-pyd
         run: |
           # os.add_dll_directory() (tried first) did not actually resolve
           # OCP's DLL dependencies despite pointing at the right directory
@@ -189,6 +206,8 @@ jobs:
           cp "$LIBDIR/"*.dll build/
 
       - name: Generate stubs
+        env:
+          LOG_NAME: generate-stubs
         run: |
           cd build
           "$PY314T" -m pybind11_stubgen -o . OCP
@@ -202,17 +221,23 @@ jobs:
           path: upload
 
       - name: Test Import
+        env:
+          LOG_NAME: test-import
         run: |
           cd build
           "$PY314T" -c "import OCP; import sys; print(f'Python: {sys.version}'); print(f'GIL enabled: {sys._is_gil_enabled()}')"
 
       - name: Run tests
+        env:
+          LOG_NAME: run-tests
         run: |
           cd build
           "$PY314T" -m pytest ../tests
 
       - name: Build Wheel
-        shell: powershell
+        env:
+          LOG_NAME: build-wheel
+        shell: powershell -NoProfile -ExecutionPolicy Bypass -File .github/ci/logged.ps1 {0}
         run: |
           $ErrorActionPreference = 'Stop'
           & $env:PY314T -m pip install --upgrade wheel setuptools delvewheel
@@ -233,3 +258,11 @@ jobs:
         with:
           name: OCP_wheel_Windows_py314t
           path: wheelhouse/*.whl
+
+      - name: Upload Logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs-compile-windows-attempt${{ github.run_attempt }}
+          path: ${{ runner.temp }}/build-logs
+          if-no-files-found: warn
